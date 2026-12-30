@@ -10,6 +10,8 @@ final class NetworkPlugin: WefterPlugin {
         m.pathUpdateHandler = { [weak self] path in
             guard let self = self else { return }
             self.currentPath = path
+            self.waiting.forEach { self.resolve($0, data: self.statusDict(for: path)) }
+            self.waiting = []
             let status = self.statusDict(for: path)
             self.emit("network:changed", status)
         }
@@ -18,7 +20,10 @@ final class NetworkPlugin: WefterPlugin {
     }()
 
     private let monitorQueue = DispatchQueue(label: "dev.wefter.plugins.network")
+    /// Used on `monitorQueue` only, like `waiting`.
     private var currentPath: NWPath?
+    /// Calls made before the first path is known, which takes a moment after the monitor starts.
+    private var waiting: [(Result<Any, Error>) -> Void] = []
 
     /// Makes sure the path monitor is running.
     private func ensureMonitoring() {
@@ -29,9 +34,10 @@ final class NetworkPlugin: WefterPlugin {
     // @WefterMethod
     func getStatus(payload: [String: Any], callback: @escaping (Result<Any, Error>) -> Void) throws {
         ensureMonitoring()
-        let path = currentPath ?? monitor.currentPath
-        let status = statusDict(for: path)
-        resolve(callback, data: status)
+        monitorQueue.async {
+            guard let path = self.currentPath else { return self.waiting.append(callback) }
+            self.resolve(callback, data: self.statusDict(for: path))
+        }
     }
 
     /// Connection status for a network path: whether it is usable and which interface it uses.
